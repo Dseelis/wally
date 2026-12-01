@@ -4,6 +4,7 @@ mod history;
 mod locations;
 mod sources;
 mod ui;
+mod updater;
 mod wallpaper;
 
 use anyhow::Result;
@@ -27,6 +28,9 @@ enum Command {
 
     /// Download one random new wallpaper
     Random,
+
+    /// Check for and install a newer Wally release from GitHub
+    Update,
 
     /// Manage downloaded wallpaper history
     History {
@@ -60,6 +64,10 @@ async fn main() -> Result<()> {
             run_random().await?;
         }
 
+        Some(Command::Update) => {
+            updater::update().await?;
+        }
+
         Some(Command::History { action }) => {
             run_history(action)?;
         }
@@ -67,7 +75,6 @@ async fn main() -> Result<()> {
 
     Ok(())
 }
-
 
 async fn run_search() -> Result<()> {
     let config = cli::setup();
@@ -124,10 +131,10 @@ async fn run_search() -> Result<()> {
 
     let wallpapers =
         match config.source {
-
             cli::Source::Wallhaven => {
                 sources::wallhaven::search(
-                    &config
+                    &config,
+                    true,
                 )
                 .await?
                 .data
@@ -135,19 +142,28 @@ async fn run_search() -> Result<()> {
 
             cli::Source::Konachan => {
                 sources::konachan::search(
-                    &config
+                    &config,
+                    true,
+                )
+                .await?
+            }
+
+            cli::Source::Danbooru => {
+                sources::danbooru::search(
+                    &config,
+                    true,
                 )
                 .await?
             }
 
             cli::Source::Both => {
                 search_both(
-                    &config
+                    &config,
+                    true,
                 )
                 .await?
             }
         };
-
 
     if wallpapers.is_empty() {
         anyhow::bail!(
@@ -155,13 +171,12 @@ async fn run_search() -> Result<()> {
         );
     }
 
-
     let previews =
         downloader::load_previews(
-            &wallpapers
+            &wallpapers,
+            true,
         )
         .await?;
-
 
     ui::run(
         wallpapers,
@@ -170,68 +185,58 @@ async fn run_search() -> Result<()> {
     )
     .await?;
 
-
     Ok(())
 }
 
-
 async fn run_random() -> Result<()> {
-    let mut random_config = cli::setup();
+    let mut random_config =
+        cli::setup();
 
     // Random получает одну картинку за один API-запрос.
     random_config.amount = 1;
 
-    ui::run_random(random_config).await?;
+    ui::run_random(
+        random_config
+    )
+    .await?;
 
     Ok(())
 }
 
-
 pub async fn search_both(
     config: &cli::WallyConfig,
+    show_progress: bool,
 ) -> Result<Vec<sources::Wallpaper>> {
+    if show_progress {
+        println!();
+        println!("🌐 Searching all sources...");
+    }
 
-    println!();
+    let requested = config.amount;
 
-    println!(
-        "🌐 Searching both sources..."
-    );
-
-
-    let requested =
-        config.amount;
-
+    let base = requested / 3;
+    let remainder = requested % 3;
 
     let wallhaven_amount =
-        if requested <= 1 {
-            1
-        } else {
-            requested / 2
-        };
-
+        base + u32::from(remainder > 0);
 
     let konachan_amount =
-        requested
-            .saturating_sub(
-                wallhaven_amount
-            );
+        base + u32::from(remainder > 1);
 
+    let danbooru_amount = base;
 
-    let mut results =
-        Vec::new();
-
+    let mut results = Vec::new();
 
     if wallhaven_amount > 0 {
-
-        let wallhaven_config =
+        let source_config =
             clone_config_with_amount(
                 config,
                 wallhaven_amount,
             );
 
-
         match sources::wallhaven::search(
-            &wallhaven_config
+            &source_config,
+            show_progress,
         )
         .await
         {
@@ -241,34 +246,30 @@ pub async fn search_both(
                 );
             }
 
-            Err(error) => {
+            Err(error) if show_progress => {
                 println!();
-
                 println!(
                     "⚠ Wallhaven search failed:"
                 );
-
                 println!(
                     "  {}",
                     error
                 );
             }
+            Err(_) => {}
         }
     }
 
-
-
     if konachan_amount > 0 {
-
-        let konachan_config =
+        let source_config =
             clone_config_with_amount(
                 config,
                 konachan_amount,
             );
 
-
         match sources::konachan::search(
-            &konachan_config
+            &source_config,
+            show_progress,
         )
         .await
         {
@@ -278,43 +279,70 @@ pub async fn search_both(
                 );
             }
 
-            Err(error) => {
+            Err(error) if show_progress => {
                 println!();
-
                 println!(
                     "⚠ Konachan search failed:"
                 );
-
                 println!(
                     "  {}",
                     error
                 );
             }
+            Err(_) => {}
         }
     }
 
+    if danbooru_amount > 0 {
+        let source_config =
+            clone_config_with_amount(
+                config,
+                danbooru_amount,
+            );
 
+        match sources::danbooru::search(
+            &source_config,
+            show_progress,
+        )
+        .await
+        {
+            Ok(response) => {
+                results.extend(
+                    response
+                );
+            }
+
+            Err(error) if show_progress => {
+                println!();
+                println!(
+                    "⚠ Danbooru search failed:"
+                );
+                println!(
+                    "  {}",
+                    error
+                );
+            }
+            Err(_) => {}
+        }
+    }
 
     results.truncate(
         requested as usize
     );
 
-
     if results.is_empty() {
-
         anyhow::bail!(
-            "No new wallpapers found from either source."
+            "No new wallpapers found from any source."
         );
     }
 
-
-    println!();
-
-    println!(
-        "✓ Combined results: {} wallpapers",
-        results.len()
-    );
-
+    if show_progress {
+        println!();
+        println!(
+            "✓ Combined results: {} wallpapers",
+            results.len()
+        );
+    }
 
     Ok(results)
 }
@@ -323,7 +351,6 @@ fn clone_config_with_amount(
     config: &cli::WallyConfig,
     amount: u32,
 ) -> cli::WallyConfig {
-
     cli::WallyConfig {
         directory:
             config.directory.clone(),
@@ -344,13 +371,10 @@ fn clone_config_with_amount(
     }
 }
 
-
 fn run_history(
     action: Option<HistoryAction>,
 ) -> Result<()> {
-
     match action {
-
         None => {
             show_history();
         }
@@ -364,15 +388,12 @@ fn run_history(
         }
     }
 
-
     Ok(())
 }
-
 
 fn show_history() {
     let entries =
         history::load();
-
 
     println!();
 
@@ -390,9 +411,7 @@ fn show_history() {
 
     println!();
 
-
     if entries.is_empty() {
-
         println!(
             "History is empty."
         );
@@ -402,7 +421,6 @@ fn show_history() {
         return;
     }
 
-
     println!(
         "Downloaded: {} wallpapers",
         entries.len()
@@ -410,18 +428,19 @@ fn show_history() {
 
     println!();
 
-
-    for (index, entry)
-        in entries.iter().enumerate()
+    for (
+        index,
+        entry
+    ) in entries
+        .iter()
+        .enumerate()
     {
-
         println!(
             "{:>3}. {}:{}",
             index + 1,
             entry.source,
             entry.id
         );
-
 
         println!(
             "     {}x{} • {}",
@@ -430,25 +449,20 @@ fn show_history() {
             entry.file_type
         );
 
-
         println!(
             "     {}",
             entry.path
         );
 
-
         println!();
     }
 }
-
 
 fn clear_history() -> Result<()> {
     let entries =
         history::load();
 
-
     if entries.is_empty() {
-
         println!(
             "History is already empty."
         );
@@ -456,33 +470,25 @@ fn clear_history() -> Result<()> {
         return Ok(());
     }
 
-
     history::clear()?;
-
 
     println!(
         "✓ History cleared."
     );
-
 
     println!(
         "Removed {} entries.",
         entries.len()
     );
 
-
     Ok(())
 }
-
-
 
 fn remove_history(
     id: &str,
 ) -> Result<()> {
-
     let entries =
         history::load();
-
 
     let matches =
         entries
@@ -492,9 +498,7 @@ fn remove_history(
             )
             .collect::<Vec<_>>();
 
-
     if matches.is_empty() {
-
         println!(
             "⚠ Wallpaper '{}' is not in history.",
             id
@@ -503,31 +507,23 @@ fn remove_history(
         return Ok(());
     }
 
-
-
     if matches.len() == 1 {
-
         history::remove(id)?;
-
 
         println!(
             "✓ Removed '{}' from history.",
             id
         );
 
-
         return Ok(());
     }
-
 
     println!(
         "⚠ Multiple sources contain ID '{}'.",
         id
     );
 
-
     for entry in matches {
-
         println!(
             "  {}:{}",
             entry.source,
@@ -535,22 +531,18 @@ fn remove_history(
         );
     }
 
-
     println!();
 
     println!(
         "Remove command currently removes all entries with this ID."
     );
 
-
     history::remove(id)?;
-
 
     println!(
         "✓ Removed all '{}' entries.",
         id
     );
-
 
     Ok(())
 }

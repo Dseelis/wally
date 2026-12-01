@@ -1,3 +1,4 @@
+pub mod danbooru;
 pub mod konachan;
 pub mod wallhaven;
 

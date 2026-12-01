@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Cargo.toml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release Wally '))
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml)
+          test -n "$version"
+          if ! gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "tag=$version" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev nasm pkg-config
+          rustup toolchain install stable --profile minimal
+          cargo +stable test --release --locked
+          cargo +stable build --release --locked
+      - name: Package Wally
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          target/release/wally --version
+          tar -czf "wally-$ARCH-linux.tar.gz" -C target/release wally
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wally-${{ matrix.arch }}-linux
+          path: wally-${{ matrix.arch }}-linux.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wally-*-linux
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh release create "$TAG" \
+            wally-x86_64-linux.tar.gz wally-aarch64-linux.tar.gz \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --generate-notes --latest

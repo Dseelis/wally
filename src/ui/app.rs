@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode},
+    event::{self, Event, KeyCode, KeyEventKind},
     execute,
     terminal::{
         disable_raw_mode,
@@ -20,6 +20,7 @@ use ratatui::{
         Constraint,
         Direction,
         Layout,
+        Rect,
     },
     style::Style,
     widgets::{
@@ -27,7 +28,7 @@ use ratatui::{
         Borders,
         Paragraph,
     },
-    Terminal,
+    Frame, Terminal,
 };
 
 use ratatui_image::{
@@ -37,7 +38,7 @@ use ratatui_image::{
     StatefulImage,
 };
 
-use image::DynamicImage;
+use image::{DynamicImage, imageops::FilterType};
 
 use crate::{
     cli::WallyConfig,
@@ -215,8 +216,6 @@ pub async fn run_random(
     let mut terminal =
         Terminal::new(backend)?;
 
-    terminal.clear()?;
-
     let result =
         run_random_app(
             &mut terminal,
@@ -241,264 +240,137 @@ pub async fn run_random(
 
 
 async fn run_random_app(
-    terminal:
-        &mut Terminal<
-            CrosstermBackend<Stdout>
-        >,
+    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     config: WallyConfig,
     picker: Picker,
 ) -> Result<()> {
-    let mut wallpapers: Vec<Wallpaper> = Vec::new();
-    let mut images: Vec<StatefulProtocol> = Vec::new();
-
     loop {
-
-        let wallpaper =
-            fetch_random_wallpaper(&config).await?;
-
-        let loaded =
-            downloader::load_previews(
-                std::slice::from_ref(&wallpaper),
-            )
-            .await?;
-
-        if loaded.is_empty() {
-            anyhow::bail!(
-                "Failed to load wallpaper preview."
+        // Clear the previous graphic and reset the terminal's drawing buffers before loading.
+        terminal.clear()?;
+        terminal.draw(|frame| {
+            frame.render_widget(
+                Paragraph::new(" Loading wallpaper…")
+                    .block(Block::bordered().title(" Random Wallpaper ")),
+                frame.area(),
             );
-        }
+        })?;
 
-        let protocol =
-            picker.new_resize_protocol(
-                loaded.into_iter().next().unwrap(),
-            );
+        let wallpaper = fetch_random_wallpaper(&config).await?;
+        let preview = downloader::load_previews(std::slice::from_ref(&wallpaper), false)
+            .await?
+            .into_iter()
+            .next()
+            .context("Failed to load wallpaper preview")?;
+        let mut protocol = picker.new_resize_protocol(preview);
 
-        wallpapers.clear();
-        images.clear();
-
-        wallpapers.push(wallpaper);
-        images.push(protocol);
+        let footer_text = format!(
+            " ID: {}    {} × {}    {}\n\n\
+             N / → Next random    \
+             ENTER Download    \
+             D Download    \
+             S Set wallpaper    \
+             Q Quit",
+            wallpaper.id, wallpaper.dimension_x, wallpaper.dimension_y, wallpaper.file_type,
+        );
 
         loop {
             terminal.draw(|frame| {
-                let area = frame.area();
+                let chunks = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([
+                        Constraint::Length(3),
+                        Constraint::Min(1),
+                        Constraint::Length(6),
+                    ])
+                    .split(frame.area());
 
-                let chunks =
-                    Layout::default()
-                        .direction(
-                            Direction::Vertical,
-                        )
-                        .constraints([
-                            Constraint::Length(3),
-                            Constraint::Min(1),
-                            Constraint::Length(6),
-                        ])
-                        .split(area);
+                let header = Paragraph::new(" WALLY  •  RANDOM ")
+                    .block(Block::bordered().title(" Random Wallpaper "));
+                frame.render_widget(header, chunks[0]);
+                render_preview(frame, chunks[1], Some(&mut protocol));
 
-                let wallpaper =
-                    wallpapers.first();
-
-                let header =
-                    Paragraph::new(
-                        " WALLY  •  RANDOM ",
-                    )
-                    .block(
-                        Block::default()
-                            .borders(Borders::ALL)
-                            .title(
-                                " Random Wallpaper ",
-                            ),
-                    );
-
-                frame.render_widget(
-                    header,
-                    chunks[0],
-                );
-
-                let image_block =
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title(" Preview ");
-
-                let image_area =
-                    image_block.inner(chunks[1]);
-
-                frame.render_widget(
-                    image_block,
-                    chunks[1],
-                );
-
-                if let Some(protocol) =
-                    images.first_mut()
-                {
-                    let image =
-                        StatefulImage::new()
-                            .resize(
-                                Resize::Fit(None),
-                            );
-
-                    frame.render_stateful_widget(
-                        image,
-                        image_area,
-                        protocol,
-                    );
-                }
-
-                let footer_text =
-                    if let Some(wallpaper) =
-                        wallpaper
-                    {
-                        format!(
-                            " ID: {}    {} × {}    {}\n\
-                             \n\
-                             N / → Next random    \
-                             ENTER Download    \
-                             D Download    \
-                             S Set wallpaper    \
-                             Q Quit",
-                            wallpaper.id,
-                            wallpaper.dimension_x,
-                            wallpaper.dimension_y,
-                            wallpaper.file_type,
-                        )
-                    } else {
-                        "No wallpaper found."
-                            .to_string()
-                    };
-
-                let footer =
-                    Paragraph::new(
-                        footer_text,
-                    )
-                    .block(
-                        Block::default()
-                            .borders(
-                                Borders::ALL,
-                            )
-                            .title(
-                                " Controls ",
-                            ),
-                    );
-
-                frame.render_widget(
-                    footer,
-                    chunks[2],
-                );
+                let footer = Paragraph::new(footer_text.as_str())
+                    .block(Block::bordered().title(" Controls "));
+                frame.render_widget(footer, chunks[2]);
             })?;
 
-            if event::poll(
-                std::time::Duration::from_millis(
-                    100,
-                ),
-            )? {
-                if let Event::Key(key) =
-                    event::read()?
-                {
-                    match key.code {
-                        KeyCode::Char('n')
-                        | KeyCode::Char('N')
-                        | KeyCode::Right => {
-                            break;
-                        }
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind != KeyEventKind::Press {
+                continue;
+            }
 
-                        /*
-                         * DOWNLOAD
-                         */
-                        KeyCode::Enter
-                        | KeyCode::Char('d')
-                        | KeyCode::Char('D') => {
-                            if let Some(wallpaper) =
-                                wallpapers.first()
-                            {
-                                download_random_current(
-                                    wallpaper,
-                                    &config.directory,
-                                )
-                                .await?;
-
-                                terminal.clear()?;
-                            }
-                        }
-
-                        /*
-                         * DOWNLOAD + SET
-                         */
-                        KeyCode::Char('s')
-                        | KeyCode::Char('S') => {
-                            if let Some(wallpaper) =
-                                wallpapers.first()
-                            {
-                                set_random_current(
-                                    wallpaper,
-                                    &config.directory,
-                                )
-                                .await?;
-
-                                terminal.clear()?;
-                            }
-                        }
-
-                        /*
-                         * QUIT
-                         */
-                        KeyCode::Char('q')
-                        | KeyCode::Char('Q')
-                        | KeyCode::Esc => {
-                            return Ok(());
-                        }
-
-                        _ => {}
-                    }
+            match key.code {
+                KeyCode::Char('n' | 'N') | KeyCode::Right => break,
+                KeyCode::Enter | KeyCode::Char('d' | 'D') => {
+                    download_random_current(&wallpaper, &config.directory).await?;
+                    terminal.clear()?;
                 }
+                KeyCode::Char('s' | 'S') => {
+                    set_random_current(&wallpaper, &config.directory).await?;
+                    terminal.clear()?;
+                }
+                KeyCode::Char('q' | 'Q') | KeyCode::Esc => return Ok(()),
+                _ => {}
             }
         }
     }
 }
 
+fn render_preview(frame: &mut Frame<'_>, area: Rect, protocol: Option<&mut StatefulProtocol>) {
+    let block = Block::bordered().title(" Preview ");
+    let image_area = block.inner(area);
+    frame.render_widget(block, area);
 
+    if let Some(protocol) = protocol {
+        let image = StatefulImage::new().resize(Resize::Scale(Some(FilterType::Triangle)));
+        frame.render_stateful_widget(image, image_area, protocol);
+    }
+}
 
-async fn fetch_random_wallpaper(
-    config: &WallyConfig,
-) -> Result<Wallpaper> {
-    let mut random_config =
-        config.clone();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+    use ratatui::{backend::TestBackend, style::Color};
 
-    random_config.amount = 1;
+    #[test]
+    fn preview_fills_available_area_as_terminal_resizes() -> Result<()> {
+        let image = RgbImage::from_pixel(20, 20, Rgb([200, 50, 25]));
+        let mut protocol = Picker::halfblocks().new_resize_protocol(image.into());
+        let mut terminal = Terminal::new(TestBackend::new(20, 11))?;
 
-    let wallpapers = match random_config.source {
+        for (width, height) in [(20, 11), (40, 21), (16, 9)] {
+            terminal.backend_mut().resize(width, height);
+            terminal.draw(|frame| {
+                let area = frame.area();
+                render_preview(frame, area, Some(&mut protocol));
+            })?;
+
+            let buffer = terminal.backend().buffer();
+            let edge = buffer.cell((width - 2, height - 2)).unwrap();
+            assert_eq!(edge.bg, Color::Rgb(200, 50, 25));
+        }
+        Ok(())
+    }
+}
+
+async fn fetch_random_wallpaper(config: &WallyConfig) -> Result<Wallpaper> {
+    let wallpapers = match config.source {
         crate::cli::Source::Wallhaven => {
-            crate::sources::wallhaven::search(
-                &random_config,
-            )
-            .await?
-            .data
+            crate::sources::wallhaven::search(config, false).await?.data
         }
-
-        crate::cli::Source::Konachan => {
-            crate::sources::konachan::search(
-                &random_config,
-            )
-            .await?
-        }
-
-        crate::cli::Source::Both => {
-            crate::search_both(
-                &random_config,
-            )
-            .await?
-        }
+        crate::cli::Source::Konachan => crate::sources::konachan::search(config, false).await?,
+        crate::cli::Source::Danbooru => crate::sources::danbooru::search(config, false).await?,
+        crate::cli::Source::Both => crate::search_both(config, false).await?,
     };
 
     wallpapers
         .into_iter()
         .next()
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No new random wallpapers found."
-            )
-        })
+        .context("No new random wallpapers found")
 }
-
 
 
 async fn download_random_current(
@@ -792,48 +664,7 @@ async fn run_app(
                 );
 
 
-                let image_block =
-                    Block::default()
-                        .borders(
-                            Borders::ALL
-                        )
-                        .title(
-                            " Preview "
-                        );
-
-
-                let image_area =
-                    image_block.inner(
-                        chunks[1]
-                    );
-
-
-                frame.render_widget(
-                    image_block,
-                    chunks[1],
-                );
-
-
-                if let Some(protocol) =
-                    app.images
-                        .get_mut(app.current)
-                {
-
-                    let image =
-                        StatefulImage::new()
-                            .resize(
-                                Resize::Fit(None)
-                            );
-
-
-                    frame.render_stateful_widget(
-                        image,
-                        image_area,
-                        protocol,
-                    );
-
-                }
-
+                render_preview(frame, chunks[1], app.images.get_mut(app.current));
 
 
                 let wallpaper =

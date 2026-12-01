@@ -28,6 +28,7 @@ struct KonachanPost {
 
 pub async fn search(
     config: &WallyConfig,
+    show_progress: bool,
 ) -> Result<Vec<Wallpaper>> {
     let client =
         Client::new();
@@ -51,11 +52,12 @@ pub async fn search(
         0usize;
 
 
-    println!();
-    println!(
-        "🔎 Searching Konachan..."
-    );
-
+    if show_progress {
+        println!();
+        println!(
+            "🔎 Searching Konachan..."
+        );
+    }
 
     while collected.len()
         < requested_amount
@@ -120,21 +122,22 @@ pub async fn search(
     }
 
 
-    println!();
+    if show_progress {
+        println!();
 
-    println!(
-        "✓ Found {} new wallpapers",
-        collected.len()
-    );
-
-
-    if skipped_from_history > 0 {
         println!(
-            "↳ Skipped {} already downloaded",
-            skipped_from_history
+            "✓ Found {} new wallpapers",
+            collected.len()
         );
-    }
 
+
+        if skipped_from_history > 0 {
+            println!(
+                "↳ Skipped {} already downloaded",
+                skipped_from_history
+            );
+        }
+    }
 
     if collected.is_empty() {
         anyhow::bail!(
@@ -211,6 +214,8 @@ async fn search_page(
 
 
     match &config.resolution {
+        Resolution::Any => {}
+
         Resolution::Exact(
             width,
             height,
@@ -317,6 +322,8 @@ fn matches_resolution(
     resolution: &Resolution,
 ) -> bool {
     match resolution {
+        Resolution::Any => true,
+
         Resolution::Exact(
             width,
             height,

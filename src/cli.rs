@@ -21,6 +21,7 @@ pub struct WallyConfig {
 pub enum Source {
     Wallhaven,
     Konachan,
+    Danbooru,
     Both,
 }
 
@@ -35,6 +36,7 @@ pub enum Rating {
 
 #[derive(Debug, Clone)]
 pub enum Resolution {
+    Any,
     Exact(u32, u32),
     Minimum(u32, u32),
     Ratio(u32, u32),
@@ -50,7 +52,8 @@ impl std::fmt::Display for Source {
         let text = match self {
             Source::Wallhaven => "Wallhaven",
             Source::Konachan => "Konachan",
-            Source::Both => "Both",
+            Source::Danbooru => "Danbooru",
+            Source::Both => "All",
         };
 
         write!(f, "{text}")
@@ -82,6 +85,8 @@ impl std::fmt::Display for Resolution {
     ) -> std::fmt::Result {
 
         match self {
+            Resolution::Any => write!(f, "Any"),
+
             Resolution::Exact(w, h) => {
                 write!(f, "{w}x{h}")
             }
@@ -131,7 +136,8 @@ pub fn setup() -> WallyConfig {
     let sources = [
         "Wallhaven",
         "Konachan",
-        "Both",
+        "Danbooru",
+        "All sources",
     ];
 
 
@@ -150,6 +156,7 @@ pub fn setup() -> WallyConfig {
         match source_index {
             0 => Source::Wallhaven,
             1 => Source::Konachan,
+            2 => Source::Danbooru,
             _ => Source::Both,
         };
 
@@ -184,6 +191,7 @@ pub fn setup() -> WallyConfig {
 
 
     let resolutions = [
+        "Any resolution",
         "1920x1080",
         "2560x1440",
         "3840x2160",
@@ -207,43 +215,34 @@ pub fn setup() -> WallyConfig {
     let resolution =
         match resolution_index {
 
-            0 => {
-                Resolution::Exact(
-                    1920,
-                    1080,
-                )
-            }
+            0 => Resolution::Any,
 
-            1 => {
-                Resolution::Exact(
-                    2560,
-                    1440,
-                )
-            }
+            1 => Resolution::Exact(
+                1920,
+                1080,
+            ),
 
-            2 => {
-                Resolution::Exact(
-                    3840,
-                    2160,
-                )
-            }
+            2 => Resolution::Exact(
+                2560,
+                1440,
+            ),
 
-            3 => {
-                Resolution::Minimum(
-                    1920,
-                    1080,
-                )
-            }
+            3 => Resolution::Exact(
+                3840,
+                2160,
+            ),
 
-            4 => {
-                Resolution::Ratio(
-                    16,
-                    9,
-                )
-            }
+            4 => Resolution::Minimum(
+                1920,
+                1080,
+            ),
 
-            5 => {
+            5 => Resolution::Ratio(
+                16,
+                9,
+            ),
 
+            6 => {
                 let value: String =
                     Input::new()
                         .with_prompt(

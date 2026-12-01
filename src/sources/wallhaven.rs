@@ -48,7 +48,7 @@ struct WallhavenWallpaper {
 }
 
 /// Search wallpapers on Wallhaven.
-pub async fn search(config: &WallyConfig) -> Result<WallhavenResponse> {
+pub async fn search(config: &WallyConfig, show_progress: bool) -> Result<WallhavenResponse> {
     let client = Client::builder()
         .user_agent("Wally/0.1.0")
         .build()
@@ -61,11 +61,13 @@ pub async fn search(config: &WallyConfig) -> Result<WallhavenResponse> {
     let mut last_page = 1u32;
     let mut skipped_from_history = 0usize;
 
-    println!();
-    println!("🔎 Searching Wallhaven...");
+    if show_progress {
+        println!();
+        println!("🔎 Searching Wallhaven...");
+    }
 
     while collected.len() < requested_amount {
-        let response = search_page(&client, config, current_page).await?;
+        let response = search_page(&client, config, current_page, show_progress).await?;
 
         last_page = response.meta.last_page;
 
@@ -92,14 +94,16 @@ pub async fn search(config: &WallyConfig) -> Result<WallhavenResponse> {
         current_page += 1;
     }
 
-    println!();
-    println!("✓ Found {} new wallpapers", collected.len());
+    if show_progress {
+        println!();
+        println!("✓ Found {} new wallpapers", collected.len());
 
-    if skipped_from_history > 0 {
-        println!(
-            "↳ Skipped {} already downloaded",
-            skipped_from_history
-        );
+        if skipped_from_history > 0 {
+            println!(
+                "↳ Skipped {} already downloaded",
+                skipped_from_history
+            );
+        }
     }
 
     if collected.is_empty() {
@@ -126,6 +130,7 @@ async fn search_page(
     client: &Client,
     config: &WallyConfig,
     page: u32,
+    show_progress: bool,
 ) -> Result<WallhavenApiResponse> {
     let mut params = Vec::new();
 
@@ -160,6 +165,8 @@ async fn search_page(
 
     // Resolution
     match &config.resolution {
+        Resolution::Any => {}
+
         Resolution::Exact(width, height) => {
             params.push((
                 "resolutions",
@@ -217,13 +224,15 @@ async fn search_page(
 
                 let delay = retry_delay(attempt);
 
-                println!(
-                    "⚠ Wallhaven connection failed. \
-                     Retrying in {}s... ({}/{})",
-                    delay.as_secs(),
-                    attempt,
-                    MAX_RETRIES
-                );
+                if show_progress {
+                    println!(
+                        "⚠ Wallhaven connection failed. \
+                         Retrying in {}s... ({}/{})",
+                        delay.as_secs(),
+                        attempt,
+                        MAX_RETRIES
+                    );
+                }
 
                 sleep(delay).await;
                 continue;
@@ -254,14 +263,16 @@ async fn search_page(
 
             let delay = retry_delay(attempt);
 
-            println!(
-                "⚠ Wallhaven returned HTTP {}. \
-                 Retrying in {}s... ({}/{})",
-                status,
-                delay.as_secs(),
-                attempt,
-                MAX_RETRIES
-            );
+            if show_progress {
+                println!(
+                    "⚠ Wallhaven returned HTTP {}. \
+                     Retrying in {}s... ({}/{})",
+                    status,
+                    delay.as_secs(),
+                    attempt,
+                    MAX_RETRIES
+                );
+            }
 
             sleep(delay).await;
             continue;

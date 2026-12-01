@@ -11,7 +11,7 @@ It lets you search, preview, download and apply wallpapers directly from your te
 - Random wallpaper mode
 - Download wallpapers directly from the TUI
 - Set wallpapers from Wally
-- Wallhaven and Konachan support
+- Wallhaven, Konachan and Danbooru support
 - Search across multiple sources
 - Download history
 - Supports Hyprland, Sway, KDE Plasma and GNOME
@@ -27,9 +27,15 @@ The easiest way to install Wally is using the official installer:
 curl -fsSL https://raw.githubusercontent.com/Dseelis/wally/master/install.sh | sh
 ```
 
+### Updates
+
+Run `wally update` to check the latest stable
+[GitHub release](https://github.com/Dseelis/wally/releases) and automatically
+install it if it is newer. Installation requires `tar` and write access to the
+directory containing the Wally executable.
+
 ### Roadmap
  - Better random mode
  - More wallpaper sources
  - Image metadata
  - AUR
- - wally update
